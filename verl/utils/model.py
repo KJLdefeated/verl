@@ -81,13 +81,33 @@ def update_model_config(module_config, override_config_kwargs):
             setattr(module_config, key, val)
 
 
+# Model types vLLM ships a config class for that transformers may not know yet.
+VLLM_CONFIG_MODEL_TYPES = ("deepseek_v4", "deepseek_v41")
+
+
+def load_auto_config(path: str, **kwargs):
+    """``AutoConfig.from_pretrained``, falling back to vLLM's ``get_config`` for the model
+    types in ``VLLM_CONFIG_MODEL_TYPES`` when transformers does not register them."""
+    try:
+        return AutoConfig.from_pretrained(path, **kwargs)
+    except ValueError as error:
+        lookup_error = error.__cause__ or error.__context__
+        if not isinstance(lookup_error, KeyError) or lookup_error.args[:1] not in {
+            (model_type,) for model_type in VLLM_CONFIG_MODEL_TYPES
+        }:
+            raise
+        from vllm.transformers_utils.config import get_config
+
+        return get_config(path, **kwargs)
+
+
 def get_huggingface_actor_config(model_name: str, override_config_kwargs=None, trust_remote_code=False) -> dict:
     if override_config_kwargs is None:
         override_config_kwargs = {}
     assert isinstance(override_config_kwargs, dict), (
         f"override_config_kwargs must be a dict, got {type(override_config_kwargs)}"
     )
-    module_config = AutoConfig.from_pretrained(model_name, trust_remote_code=trust_remote_code)
+    module_config = load_auto_config(model_name, trust_remote_code=trust_remote_code)
     update_model_config(module_config, override_config_kwargs)
 
     return module_config
