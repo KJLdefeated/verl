@@ -39,7 +39,11 @@ from verl.utils.tokenizer.continuous_token_wiring import (
     list_continuous_token_builder_families,
     resolve_continuous_token_model_family,
 )
-from verl.utils.tokenizer.deepseek import DeepSeekV4ContinuousTokenBuilder
+from verl.utils.tokenizer.deepseek import (
+    DeepSeekV4ContinuousTokenBuilder,
+    DeepSeekV41ContinuousTokenBuilder,
+    encode_messages,
+)
 
 
 class _DummyTokenizer:
@@ -490,6 +494,7 @@ def test_builtin_family_surface():
         "glm4v",
         "deepseekvl2",
         "deepseekv4",
+        "deepseekv41",
     )
     assert list_continuous_token_builder_families() == CONTINUOUS_TOKEN_BUILDER_FAMILIES
 
@@ -518,6 +523,7 @@ def test_builtin_family_surface():
         (ContinuousTokenModelFamily.GLM4V, GLM46VContinuousTokenBuilder),
         (ContinuousTokenModelFamily.DEEPSEEK_VL2, DeepSeekVL2ContinuousTokenBuilder),
         (ContinuousTokenModelFamily.DEEPSEEKV4, DeepSeekV4ContinuousTokenBuilder),
+        (ContinuousTokenModelFamily.DEEPSEEKV41, DeepSeekV41ContinuousTokenBuilder),
     ],
 )
 def test_builtin_family_class_mapping(family, builder_cls):
@@ -543,6 +549,7 @@ def test_builtin_family_class_mapping(family, builder_cls):
         ("deepseek_v2", ContinuousTokenModelFamily.DEEPSEEK),
         ("deepseek_v3", ContinuousTokenModelFamily.DEEPSEEK),
         ("deepseek_v4", ContinuousTokenModelFamily.DEEPSEEKV4),
+        ("deepseek_v41", ContinuousTokenModelFamily.DEEPSEEKV41),
         # VL families.
         ("qwen2_5_vl", ContinuousTokenModelFamily.QWEN25_VL),
         ("qwen3_vl", ContinuousTokenModelFamily.QWEN3_VL),
@@ -2607,3 +2614,22 @@ def test_vl_builder_preserves_explicit_sampling_rate_over_processor_default():
     )
 
     assert builder.mm_processor_kwargs["sampling_rate"] == 24000
+
+
+@pytest.mark.parametrize(("effort", "budget"), [(None, 50), ("max", 100), (30, 30)])
+def test_deepseek_v41_states_numeric_reasoning_effort(effort, budget):
+    messages = [{"role": "user", "content": "hi"}]
+    text = encode_messages(messages, enable_thinking=True, reasoning_effort=effort, v41_reasoning_effort=True)
+    assert f"<｜System｜>Reasoning Effort: {budget} (range 1-100" in text
+    assert "Reasoning Effort" not in encode_messages(messages, enable_thinking=False, v41_reasoning_effort=True)
+
+
+@pytest.mark.parametrize("effort", ["medium", 0, 101, True])
+def test_deepseek_v41_rejects_bad_reasoning_effort(effort):
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        encode_messages(
+            [{"role": "user", "content": "hi"}],
+            enable_thinking=True,
+            reasoning_effort=effort,
+            v41_reasoning_effort=True,
+        )

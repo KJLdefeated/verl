@@ -42,6 +42,7 @@ EOS_TOKEN = "<｜end▁of▁sentence｜>"
 USER_TOKEN = "<｜User｜>"
 ASSISTANT_TOKEN = "<｜Assistant｜>"
 LATEST_REMINDER_TOKEN = "<｜latest_reminder｜>"
+SYSTEM_TOKEN = "<｜System｜>"
 THINK_START_TOKEN = "<think>"
 THINK_END_TOKEN = "</think>"
 DSML_TOKEN = "｜DSML｜"
@@ -71,6 +72,11 @@ REASONING_EFFORT_MAX = (
     "considered alternative, and rejected hypothesis to ensure absolutely no assumption is left "
     "unchecked.\n\n"
 )
+# DeepSeek-V4.1 states its effort as a number in a system turn.
+REASONING_EFFORT_TEMPLATE = (
+    "Reasoning Effort: {budget} (range 1-100, the higher the value, the more thorough the reasoning)\n\n"
+)
+REASONING_EFFORT_MAPPINGS = {"low": 25, "high": 50, "xhigh": 75, "max": 100}
 
 TOOLS_TEMPLATE = """## Tools
 
@@ -162,7 +168,8 @@ def encode_messages(
     add_bos_token: bool = True,
     enable_thinking: bool = False,
     drop_thinking: bool = True,
-    reasoning_effort: Optional[str] = None,
+    reasoning_effort: Optional[str | int] = None,
+    v41_reasoning_effort: bool = False,
 ) -> str:
     """Encode a conversation into a DeepSeek-V4 prompt.
 
@@ -179,6 +186,9 @@ def encode_messages(
             disabled when tools are present, because tool calling needs the full reasoning trace.
         reasoning_effort: ``"max"``/``"xhigh"`` prepend the maximum effort preamble, ``"none"``
             disables thinking.
+        v41_reasoning_effort: DeepSeek-V4.1's protocol: with thinking on, a system turn states
+            the effort as an int in [1, 100] (a name maps through ``REASONING_EFFORT_MAPPINGS``;
+            default ``"high"``).
 
     Returns:
         The encoded prompt.
@@ -194,7 +204,16 @@ def encode_messages(
     out: list[str] = []
     if add_bos_token:
         out.append(BOS_TOKEN)
-    if think and reasoning_effort in ("max", "xhigh"):
+    if think and v41_reasoning_effort:
+        effort = "high" if reasoning_effort is None else reasoning_effort
+        if isinstance(effort, str):
+            if effort not in REASONING_EFFORT_MAPPINGS:
+                raise ValueError(f"Invalid DeepSeek-V4.1 reasoning_effort: {effort!r}")
+            effort = REASONING_EFFORT_MAPPINGS[effort]
+        if isinstance(effort, bool) or not isinstance(effort, int) or not 1 <= effort <= 100:
+            raise ValueError("DeepSeek-V4.1 reasoning_effort must be an int in [1, 100]")
+        out.extend((SYSTEM_TOKEN, REASONING_EFFORT_TEMPLATE.format(budget=effort)))
+    elif think and reasoning_effort in ("max", "xhigh"):
         out.append(REASONING_EFFORT_MAX)
     if tools:
         out.append("\n\n" + render_tools(tools))
@@ -268,6 +287,8 @@ class DeepSeekV4ContinuousTokenBuilder(ContinuousTokenBuilder):
     stopped before emitting it.
     """
 
+    _v41_reasoning_effort = False
+
     def __init__(self, tokenizer: Any, **kwargs: Any):
         super().__init__(tokenizer, **kwargs)
         self._eos_id = require_token_id(tokenizer, EOS_TOKEN)
@@ -327,6 +348,7 @@ class DeepSeekV4ContinuousTokenBuilder(ContinuousTokenBuilder):
             enable_thinking=self._enable_thinking,
             drop_thinking=self._drop_thinking if drop_thinking is None else drop_thinking,
             reasoning_effort=self._reasoning_effort,
+            v41_reasoning_effort=self._v41_reasoning_effort,
         )
         return normalize_token_ids(self.tokenizer.encode(text, add_special_tokens=False))
 
@@ -375,3 +397,9 @@ class DeepSeekV4ContinuousTokenBuilder(ContinuousTokenBuilder):
             kind="context",
             inserted_token_ids=inserted_token_ids,
         )
+
+
+class DeepSeekV41ContinuousTokenBuilder(DeepSeekV4ContinuousTokenBuilder):
+    """DeepSeek-V4.1 text protocol, including its numeric reasoning prefix."""
+
+    _v41_reasoning_effort = True
