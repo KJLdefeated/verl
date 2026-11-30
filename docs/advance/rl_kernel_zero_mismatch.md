@@ -16,13 +16,43 @@ Unlike `fsdp_config.batch_invariant` (see [determinism](determinism.md)), which 
 actor run vLLM's batch-invariant kernels, here neither side runs vLLM's kernels: RL-Kernel
 supplies the attention, MoE, mHC, quantized linear and log-prob kernels for both.
 
-## Requirements
+## Pinned versions
 
-- RL-Kernel installed with `pip install -e .` and its CUDA extension built. Its
-  `vllm.general_plugins` entry point loads the rollout plugin in every vLLM process.
-- vLLM: `ISEEKYAN/vllm@1a6542c` for DeepSeek-V4 (with its `ds4_bi_topk` library,
-  `DS4_BI_TOPK_LIB`); vLLM main `3f86db3` for DeepSeek-V4.1.
-- DeepSeek-V4.1 on this fork also needs its config and prompt support (PR #7).
+The example is tested with this set; run it with these commits. verl's main does not yet
+load DeepSeek-V4.1 (transformers does not know `deepseek_v41`, and its tokenizer ships no chat
+template); verl-project/verl#7483 adds both, so verl is pinned to a commit of that PR.
+
+| Component | Commit |
+| --- | --- |
+| verl | `8c047f4d24f333c9106feefa527f711679878ddc` (verl-project/verl#7483) |
+| RL-Kernel | `95b764c710e1486991edd61590e35b3d632efc36` (RL-Align/RL-Kernel, `test-dsv41-cuda`) |
+| vLLM, DeepSeek-V4 | `ISEEKYAN/vllm@1a6542cdebbaabbf9972c358de8d6baa54e46b0c`, torch 2.13, CUDA 13.0 |
+| vLLM, DeepSeek-V4.1 | `vllm-project/vllm@3f86db3b2df84dc2e4d10b81da43afad132d66c6`, torch 2.14, CUDA 13.0 |
+| DeepGEMM | `e21c821f39a2056d68067a466c64ddc942200106` |
+| FlashMLA | `a8f794d1251cbfd88a5011445dd5582289c727e4` |
+
+The verl commit is no longer on #7483's branch (the PR moved on); fetch it by its SHA (a copy
+is kept on branch `pin/verl-7483-8c047f4d` of https://github.com/KJLdefeated/verl) and point
+the script at it:
+
+```bash
+git clone https://github.com/verl-project/verl.git verl-pinned
+git -C verl-pinned fetch origin 8c047f4d24f333c9106feefa527f711679878ddc
+git -C verl-pinned checkout 8c047f4d24f333c9106feefa527f711679878ddc
+export VERL_ROOT=$PWD/verl-pinned
+```
+
+Environment:
+
+- DeepSeek-V4: RL-Kernel's `scripts/verl_e2e_lora/setup.sh rlkernel` builds it (torch 2.13,
+  the vLLM fork, DeepGEMM, FlashMLA, RL-Kernel with its CUDA extension) from a lock file. vLLM's
+  `ds4_bi_topk` library (`DS4_BI_TOPK_LIB`) is built by the same script.
+- DeepSeek-V4.1: the same environment with torch 2.14.0, vLLM `3f86db3` built from source,
+  DeepGEMM and FlashMLA rebuilt against torch 2.14, flash-attn removed (built for torch 2.13),
+  and RL-Kernel's extension rebuilt.
+- RL-Kernel installed with `pip install -e .`: its `vllm.general_plugins` entry point loads
+  the rollout plugin in every vLLM process.
+- Hopper (SM90) GPUs.
 
 ## Turning it on
 

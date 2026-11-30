@@ -7,7 +7,18 @@
 # RL-Kernel plugs in through model.external_lib and vLLM's worker classes.
 # Guide: docs/advance/rl_kernel_zero_mismatch.md
 #
+# Tested with (pinned; verl main has no DeepSeek-V4.1 config / prompt support yet, so verl is
+# the commit of verl-project/verl#7483 below, put first on PYTHONPATH through VERL_ROOT):
+#   verl        8c047f4d24f333c9106feefa527f711679878ddc  (verl-project/verl#7483)
+#   RL-Kernel   95b764c710e1486991edd61590e35b3d632efc36  (RL-Align/RL-Kernel test-dsv41-cuda)
+#   vLLM        V4:   ISEEKYAN/vllm 1a6542cdebbaabbf9972c358de8d6baa54e46b0c (torch 2.13)
+#               V4.1: vllm-project/vllm 3f86db3b2df84dc2e4d10b81da43afad132d66c6 (torch 2.14)
+#   DeepGEMM    e21c821f39a2056d68067a466c64ddc942200106
+#   FlashMLA    a8f794d1251cbfd88a5011445dd5582289c727e4
+#
 # Knobs:
+#   VERL_ROOT       a verl checkout at the commit above; put first on PYTHONPATH (default: unset,
+#                   the installed verl)
 #   MODEL_PATH      DeepSeek-V4-Flash or V4.1-Flash checkpoint; the family comes from its
 #                   config.json architectures                                (required)
 #   DATA            directory with train.parquet / test.parquet, `prompt` column
@@ -52,6 +63,9 @@ EXPERIMENT_NAME=${EXPERIMENT_NAME:-deepseek_v4_grpo_lora_rlkernel_$(date +%Y%m%d
 ########################### end user-adjustable ###########################
 
 ########################### derived defaults ###########################
+if [ -n "${VERL_ROOT:-}" ]; then
+    export PYTHONPATH="${VERL_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+fi
 max_model_len=$((max_prompt_length + max_response_length))
 
 # The checkpoint's architecture picks the family: dsv4 (DeepSeek-V4) or dsv41 (DeepSeek-V4.1).
