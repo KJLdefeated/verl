@@ -19,7 +19,7 @@ The current convention (see ``examples/README.md``) is::
     run_<model>_<train-backend>.sh
 
 Where ``<train-backend>`` is one of ``fsdp``, ``fsdp2``, ``megatron``,
-``megatron_lite``, ``mindspeed``, ``automodel``, ``veomni`` or ``torchtitan``, and **must be
+``megatron_lite``, ``mindspeed``, ``automodel``, ``veomni``, ``torchtitan`` or ``rlkernel``, and **must be
 the final suffix before** ``.sh`` — nothing follows it. The legacy
 convention used to embed the inference backend (``vllm``/``sglang``/``trtllm``),
 platform tokens (``_npu``/``_amd``), machine-type tokens (``_gb200``,
@@ -80,6 +80,8 @@ ALLOWED_BACKENDS = (
     "automodel",
     "veomni",
     "torchtitan",
+    # RL-Kernel's engine backend (docs/advance/rl_kernel_zero_mismatch.md).
+    "rlkernel",
 )
 
 # Directories whose scripts have their own conventions and are exempt from

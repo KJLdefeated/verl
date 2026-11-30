@@ -1,44 +1,66 @@
 #!/usr/bin/env bash
-# GRPO + LoRA | DeepSeek-V4-Flash / V4.1-Flash | zero train-rollout log-prob mismatch
-# Actor: RL-Kernel's `rlkernel` engine; rollout: vLLM with RL-Kernel's model plugin. Both run
-# RL-Kernel's batch-invariant kernels, so training/rollout_logprobs_mismatch_count is 0 at every
-# step. verl and vLLM are unmodified: RL-Kernel plugs in through model.external_lib (an
-# EngineRegistry backend) and vLLM's worker classes. Guide: docs/advance/rl_kernel_zero_mismatch.md
+# GRPO + LoRA | DeepSeek-V4-Flash / V4.1-Flash | RL-Kernel engine | NVIDIA Hopper GPUs
 #
-#   MODEL_PATH=/models/DeepSeek-V4-Flash DATA=/data/dapo bash examples/tuning/lora/run_deepseek_v4_rlkernel.sh
+# Zero train-rollout log-prob mismatch: the actor (RL-Kernel's `rlkernel` engine backend) and the
+# rollout (vLLM with RL-Kernel's model plugin) run the same batch-invariant kernels, so
+# training/rollout_logprobs_mismatch_count is 0 at every step. verl and vLLM are unmodified:
+# RL-Kernel plugs in through model.external_lib and vLLM's worker classes.
+# Guide: docs/advance/rl_kernel_zero_mismatch.md
 #
-# DATA holds train.parquet / test.parquet with a `prompt` column (e.g. DAPO-Math-17k, AIME).
-# Defaults: one node of 8 x H200, the full model, expert parallel 8 in the actor and the rollout.
+# Knobs:
+#   MODEL_PATH      DeepSeek-V4-Flash or V4.1-Flash checkpoint; the family comes from its
+#                   config.json architectures                                (required)
+#   DATA            directory with train.parquet / test.parquet, `prompt` column
+#                   (e.g. DAPO-Math-17k / AIME 2024)                         (required)
+#   ACTOR_EP        actor ranks the routed experts are split over           (default: 8)
+#   ROLLOUT_DP      GPUs per vLLM replica, data-parallel attention, EP = DP (default: 8)
+#   GRAPH           1: CUDA graphs in the rollout's decode                   (default: 1)
+#   DS4_BI_TOPK_LIB vLLM's ds4_bi_topk library (DeepSeek-V4 only)            (required for V4)
+#
+# Defaults: one node of 8 x H200, the full model.
 
 set -xeuo pipefail
 
-# ---- user-adjustable ----
+########################### user-adjustable ###########################
 MODEL_PATH=${MODEL_PATH:?checkpoint directory}
 DATA=${DATA:?directory with train.parquet / test.parquet}
+NNODES=${NNODES:-1}
 NGPUS_PER_NODE=${NGPUS_PER_NODE:-8}
 
 train_batch_size=${TRAIN_BATCH_SIZE:-32}
 rollout_n=${ROLLOUT_N:-8}
 max_prompt_length=${MAX_PROMPT_LENGTH:-1024}
 max_response_length=${MAX_RESPONSE_LENGTH:-2048}
-max_model_len=$((max_prompt_length + max_response_length))
-tokens_per_gpu=${TOKENS_PER_GPU:-8192}
+ppo_max_token_len_per_gpu=${PPO_MAX_TOKEN_LEN_PER_GPU:-8192}
 
+actor_lr=${ACTOR_LR:-1e-4}
 lora_rank=${LORA_RANK:-16}
 lora_alpha=${LORA_ALPHA:-32}
-actor_lr=${ACTOR_LR:-1e-4}
 
-actor_ep=${ACTOR_EP:-8}        # routed experts split over this many actor ranks
-rollout_dp=${ROLLOUT_DP:-8}    # GPUs per vLLM replica (data-parallel attention, EP = DP)
-graph=${GRAPH:-1}              # 1: CUDA graphs in the rollout's decode
-total_steps=${TOTAL_STEPS:-100}
+actor_ep=${ACTOR_EP:-8}
+rollout_dp=${ROLLOUT_DP:-8}
+rollout_gpu_mem_util=${ROLLOUT_GPU_MEM_UTIL:-}
+graph=${GRAPH:-1}
 
-# ---- the RL-Kernel switch ----
-# The checkpoint's architecture picks the family: dsv4 or dsv41.
+total_training_steps=${TOTAL_TRAINING_STEPS:-100}
+save_freq=${SAVE_FREQ:--1}
+test_freq=${TEST_FREQ:--1}
+logger=${LOGGER:-'["console","wandb"]'}
+
+PROJECT_NAME=${PROJECT_NAME:-verl_grpo_lora_dapo_math}
+EXPERIMENT_NAME=${EXPERIMENT_NAME:-deepseek_v4_grpo_lora_rlkernel_$(date +%Y%m%d_%H%M)}
+########################### end user-adjustable ###########################
+
+########################### derived defaults ###########################
+max_model_len=$((max_prompt_length + max_response_length))
+
+# The checkpoint's architecture picks the family: dsv4 (DeepSeek-V4) or dsv41 (DeepSeek-V4.1).
 family=dsv4
 grep -q DeepseekV41ForCausalLM "$MODEL_PATH/config.json" && family=dsv41
 worker=rl_engine.integrations.$family.vllm_worker
-rlk=(
+
+# The RL-Kernel switch.
+rlkernel_args=(
     "hydra.searchpath=[pkg://rl_engine.integrations.dsv4.verl_config]"
     model_engine=rlkernel
     actor_rollout_ref.model.external_lib=rl_engine.integrations.dsv4.verl_engine
@@ -54,28 +76,31 @@ rlk=(
     +actor_rollout_ref.rollout.engine_kwargs.vllm.worker_extension_cls=$worker.RlkWorkerExtension
     +actor_rollout_ref.rollout.engine_kwargs.vllm.enable_flashinfer_autotune=False
 )
-# E4M3 expert weights are expanded per call, not kept: the full model fits; same bytes.
+# E4M3 expert weights are expanded per call, not kept, so the full model fits; same bytes.
 export RL_KERNEL_DSV4_PERSIST_W8=0
-if [[ $family == dsv41 ]]; then
+if [ "${family}" = dsv41 ]; then
     # vLLM keeps scheduling and caches and stays eager; GRAPH=1 is the plugin's decode graphs.
     export RL_KERNEL_DSV41_ROLLOUT=1 RL_KERNEL_DSV41_GRAPH=$graph
     enforce_eager=True
-    gpu_util=${GPU_UTIL:-0.55}
-    rlk+=(actor_rollout_ref.rollout.enable_prefix_caching=False
-        actor_rollout_ref.actor.rlkernel.max_model_len=$max_model_len)
+    rollout_gpu_mem_util=${rollout_gpu_mem_util:-0.55}
+    rlkernel_args+=(
+        actor_rollout_ref.rollout.enable_prefix_caching=False
+        actor_rollout_ref.actor.rlkernel.max_model_len=$max_model_len
+    )
 else
     # Adapters reserved at load, so the rollout's CUDA graphs read the synced weights.
     export RL_KERNEL_DSV4_ROLLOUT=1 RL_KERNEL_DSV4_LORA=$lora_rank,$lora_alpha
     # vLLM's batch-invariant DS4 indexer top-k (vLLM's csrc/ds4_bi_topk_extension.cu).
     export DS4_BI_TOPK_LIB=${DS4_BI_TOPK_LIB:?vLLM ds4_bi_topk library}
     export VLLM_BATCH_INVARIANT=1 VLLM_DS4_DECODE_KERNEL=sparse
-    [[ $graph == 1 ]] && enforce_eager=False || enforce_eager=True
-    gpu_util=${GPU_UTIL:-0.4}
-    rlk+=(+actor_rollout_ref.rollout.engine_kwargs.vllm.kv_cache_dtype=fp8)
+    if [ "${graph}" = 1 ]; then enforce_eager=False; else enforce_eager=True; fi
+    rollout_gpu_mem_util=${rollout_gpu_mem_util:-0.4}
+    rlkernel_args+=(+actor_rollout_ref.rollout.engine_kwargs.vllm.kv_cache_dtype=fp8)
 fi
+########################### end derived defaults ###########################
 
 python3 -m verl.trainer.main_ppo \
-    "${rlk[@]}" \
+    "${rlkernel_args[@]}" \
     algorithm.adv_estimator=grpo \
     algorithm.use_kl_in_reward=False \
     data.train_files="$DATA/train.parquet" \
@@ -100,27 +125,28 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.entropy_coeff=0 \
     actor_rollout_ref.actor.ppo_mini_batch_size=$train_batch_size \
     actor_rollout_ref.actor.use_dynamic_bsz=True \
-    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$tokens_per_gpu \
+    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$ppo_max_token_len_per_gpu \
     actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=True \
-    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=$tokens_per_gpu \
+    actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=$ppo_max_token_len_per_gpu \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
     actor_rollout_ref.rollout.data_parallel_size=$rollout_dp \
     actor_rollout_ref.rollout.expert_parallel_size=$rollout_dp \
-    actor_rollout_ref.rollout.gpu_memory_utilization=$gpu_util \
+    actor_rollout_ref.rollout.gpu_memory_utilization=$rollout_gpu_mem_util \
     actor_rollout_ref.rollout.n=$rollout_n \
     actor_rollout_ref.rollout.temperature=1.0 \
     actor_rollout_ref.rollout.max_model_len=$max_model_len \
     actor_rollout_ref.rollout.max_num_seqs=64 \
     actor_rollout_ref.rollout.enforce_eager=$enforce_eager \
-    trainer.logger='["console"]' \
-    trainer.project_name=verl_rlkernel_$family \
-    trainer.experiment_name=grpo_lora_zero_mismatch \
+    trainer.balance_batch=True \
+    trainer.logger="$logger" \
+    trainer.project_name="$PROJECT_NAME" \
+    trainer.experiment_name="$EXPERIMENT_NAME" \
     trainer.n_gpus_per_node=$NGPUS_PER_NODE \
-    trainer.nnodes=1 \
+    trainer.nnodes=$NNODES \
     trainer.val_before_train=False \
-    trainer.test_freq=-1 \
-    trainer.save_freq=-1 \
-    trainer.total_training_steps=$total_steps \
+    trainer.test_freq=$test_freq \
+    trainer.save_freq=$save_freq \
+    trainer.total_training_steps=$total_training_steps \
     trainer.total_epochs=1 \
     "$@"
