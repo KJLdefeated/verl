@@ -80,7 +80,6 @@ ALLOWED_BACKENDS = (
     "automodel",
     "veomni",
     "torchtitan",
-    # RL-Kernel's engine backend (docs/advance/rl_kernel_zero_mismatch.md).
     "rlkernel",
 )
 
