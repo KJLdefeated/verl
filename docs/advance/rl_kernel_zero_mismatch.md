@@ -1,6 +1,6 @@
 # Zero-mismatch LoRA GRPO on DeepSeek-V4 with RL-Kernel
 
-Last updated: 11/30/2026.
+Last updated: 12/02/2026.
 
 [RL-Kernel](https://github.com/RL-Align/RL-Kernel) runs both sides of a GRPO run on the same
 batch-invariant kernels: the actor as a verl engine backend (`rlkernel`) and the rollout's
@@ -25,7 +25,7 @@ template); verl-project/verl#7483 adds both, so verl is pinned to a commit of th
 | Component | Commit |
 | --- | --- |
 | verl | `8c047f4d24f333c9106feefa527f711679878ddc` (verl-project/verl#7483) |
-| RL-Kernel | `95b764c710e1486991edd61590e35b3d632efc36` (RL-Align/RL-Kernel, `test-dsv41-cuda`) |
+| RL-Kernel | `81e7314698afb15fbc0a579fbab7db6df2e10796` (RL-Align/RL-Kernel main) |
 | vLLM, DeepSeek-V4 | `ISEEKYAN/vllm@1a6542cdebbaabbf9972c358de8d6baa54e46b0c`, torch 2.13, CUDA 13.0 |
 | vLLM, DeepSeek-V4.1 | `vllm-project/vllm@3f86db3b2df84dc2e4d10b81da43afad132d66c6`, torch 2.14, CUDA 13.0 |
 | DeepGEMM | `e21c821f39a2056d68067a466c64ddc942200106` |

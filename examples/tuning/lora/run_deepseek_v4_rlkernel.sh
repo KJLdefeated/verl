@@ -10,7 +10,7 @@
 # Tested with (pinned; verl main has no DeepSeek-V4.1 config / prompt support yet, so verl is
 # the commit of verl-project/verl#7483 below, put first on PYTHONPATH through VERL_ROOT):
 #   verl        8c047f4d24f333c9106feefa527f711679878ddc  (verl-project/verl#7483)
-#   RL-Kernel   95b764c710e1486991edd61590e35b3d632efc36  (RL-Align/RL-Kernel test-dsv41-cuda)
+#   RL-Kernel   81e7314698afb15fbc0a579fbab7db6df2e10796  (RL-Align/RL-Kernel main)
 #   vLLM        V4:   ISEEKYAN/vllm 1a6542cdebbaabbf9972c358de8d6baa54e46b0c (torch 2.13)
 #               V4.1: vllm-project/vllm 3f86db3b2df84dc2e4d10b81da43afad132d66c6 (torch 2.14)
 #   DeepGEMM    e21c821f39a2056d68067a466c64ddc942200106
